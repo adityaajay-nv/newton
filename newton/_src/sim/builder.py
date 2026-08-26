@@ -269,6 +269,9 @@ class ModelBuilder:
         shape_constructor: str | None = None
         """Warp model shape BVH constructor backend. If ``None``, Warp's default is used."""
 
+        shape_flags: ShapeFlags = ShapeFlags.VISIBLE
+        """Shape-flag mask selecting geometry included in the model shape BVH."""
+
     @dataclass(kw_only=True)
     class ShapeConfig:
         """
@@ -2301,6 +2304,8 @@ class ModelBuilder:
         builder: ModelBuilder,
         world_count: int,
         spacing: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        *,
+        xforms: Sequence[Transform] | None = None,
     ):
         """
         Replicates the given builder multiple times, offsetting each copy according to the supplied spacing.
@@ -2327,7 +2332,16 @@ class ModelBuilder:
             spacing: The spacing between each copy along each axis.
                 For example, (5.0, 5.0, 0.0) arranges copies in a 2D grid in the XY plane.
                 Defaults to (0.0, 0.0, 0.0).
+            xforms: Explicit transform for each replicated world. When supplied,
+                its length must equal ``world_count`` and ``spacing`` is ignored.
         """
+        if xforms is not None:
+            if len(xforms) != world_count:
+                raise ValueError(f"xforms must contain {world_count} entries, got {len(xforms)}")
+            for xform in xforms:
+                self.add_world(builder, xform=xform)
+            return
+
         offsets = compute_world_offsets(world_count, spacing, self.up_axis)
         xform = wp.transform_identity()
         for i in range(world_count):
@@ -11216,7 +11230,11 @@ class ModelBuilder:
             # Add custom attributes onto the model (with lazy evaluation)
             # Early return if no custom attributes exist to avoid overhead
             if not self.custom_attributes:
-                m.bvh_build_shapes(m, bvh_constructor=self.default_bvh_cfg.shape_constructor)
+                m.bvh_build_shapes(
+                    m,
+                    bvh_constructor=self.default_bvh_cfg.shape_constructor,
+                    shape_flags=self.default_bvh_cfg.shape_flags,
+                )
                 m.bvh_build_particles(m)
                 return m
 
@@ -11323,7 +11341,11 @@ class ModelBuilder:
                     custom_attr.references,
                 )
 
-            m.bvh_build_shapes(m, bvh_constructor=self.default_bvh_cfg.shape_constructor)
+            m.bvh_build_shapes(
+                m,
+                bvh_constructor=self.default_bvh_cfg.shape_constructor,
+                shape_flags=self.default_bvh_cfg.shape_flags,
+            )
             m.bvh_build_particles(m)
             return m
 

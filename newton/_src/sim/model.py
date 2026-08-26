@@ -16,6 +16,7 @@ import numpy as np
 import warp as wp
 
 from ..core.types import Devicelike
+from ..geometry.flags import ShapeFlags
 from ..utils.mesh import MeshAdjacency
 from .contacts import Contacts
 from .control import Control
@@ -1518,7 +1519,13 @@ class Model:
         )
         self.joint_target_qd = value
 
-    def bvh_build_shapes(self, state: State, *, bvh_constructor: str | None = None) -> None:
+    def bvh_build_shapes(
+        self,
+        state: State,
+        *,
+        bvh_constructor: str | None = None,
+        shape_flags: ShapeFlags = ShapeFlags.VISIBLE,
+    ) -> None:
         """Build or rebuild the shape BVH stored on this model.
 
         Allocates :attr:`bvh_shapes` and related fields from the current
@@ -1532,6 +1539,8 @@ class Model:
             bvh_constructor: Warp BVH construction algorithm. Valid choices
                 are ``"sah"``, ``"median"``, ``"lbvh"``, or ``None`` to use
                 Warp's device-dependent default.
+            shape_flags: Mask of :class:`~newton.ShapeFlags`; a shape is
+                included in the BVH if any of its flags are set in the mask.
         """
         from ..geometry.bvh import (  # noqa: PLC0415
             compute_bvh_group_roots,
@@ -1569,6 +1578,7 @@ class Model:
             inputs=[
                 self.shape_type,
                 self.shape_flags,
+                int(shape_flags),
                 self.bvh_shape_enabled,
                 num_enabled,
             ],
@@ -1578,6 +1588,8 @@ class Model:
         self.bvh_shape_world_transforms = wp.empty(shape_count, dtype=wp.transformf, device=device)
 
         if self.bvh_shape_count_enabled == 0:
+            self.bvh_shapes = None
+            self.bvh_shapes_group_roots = None
             return
 
         compute_shape_world_transforms_launch(self, state)

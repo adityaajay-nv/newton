@@ -207,10 +207,12 @@ class TestModelBuilderDeprecations(unittest.TestCase):
 
 class TestModelBuilderBvhConstructor(unittest.TestCase):
     def test_model_builder_forwards_bvh_constructors(self):
+        """Forward every configured BVH option while finalizing a model."""
         builder = ModelBuilder()
         builder.default_bvh_cfg.mesh_constructor = "cubql"
         builder.default_bvh_cfg.gaussian_constructor = "sah"
         builder.default_bvh_cfg.shape_constructor = "lbvh"
+        builder.default_bvh_cfg.shape_flags = newton.ShapeFlags.VISIBLE | newton.ShapeFlags.COLLIDE_SHAPES
 
         mesh = newton.Mesh(
             vertices=np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32),
@@ -235,7 +237,12 @@ class TestModelBuilderBvhConstructor(unittest.TestCase):
         wp_mesh.assert_called_once()
         self.assertEqual(wp_mesh.call_args.kwargs["bvh_constructor"], "cubql")
         finalize.assert_called_once_with(gaussian, device="cpu", bvh_constructor="sah")
-        build_shapes.assert_called_once_with(model, model, bvh_constructor="lbvh")
+        build_shapes.assert_called_once_with(
+            model,
+            model,
+            bvh_constructor="lbvh",
+            shape_flags=newton.ShapeFlags.VISIBLE | newton.ShapeFlags.COLLIDE_SHAPES,
+        )
 
     def test_gaussian_finalize_forwards_bvh_constructor_to_warp_bvh(self):
         gaussian = newton.Gaussian(
@@ -2525,6 +2532,34 @@ class TestModelWorld(unittest.TestCase):
         assert_np_equal(np.array(builder.shape_transform[1]), np.array(orig_xform), tol=1.0e-6)
         # static shape receives the offset transform
         assert_np_equal(np.array(builder.shape_transform[2]), np.array(offset_xform * orig_xform), tol=1.0e-6)
+
+    def test_replicate_accepts_explicit_world_transforms(self):
+        """Explicit replication transforms produce the same state as scalar world additions."""
+        source = ModelBuilder()
+        source.add_body(xform=wp.transform(wp.vec3(0.25, 0.5, 0.75), wp.quat_identity()))
+        source.add_shape_sphere(body=-1, xform=wp.transform(wp.vec3(1.0, 0.0, 0.0), wp.quat_identity()))
+        xforms = [
+            wp.transform(wp.vec3(1.0, 2.0, 3.0), wp.quat_rpy(0.1, 0.2, 0.3)),
+            wp.transform(wp.vec3(-2.0, 1.0, 0.5), wp.quat_rpy(-0.2, 0.4, 0.1)),
+        ]
+
+        expected = ModelBuilder()
+        for xform in xforms:
+            expected.add_world(source, xform=xform)
+
+        actual = ModelBuilder()
+        actual.replicate(source, len(xforms), xforms=xforms)
+
+        self.assertEqual(actual.world_count, expected.world_count)
+        self.assertEqual(actual.body_world, expected.body_world)
+        self.assertEqual(actual.shape_world, expected.shape_world)
+        assert_np_equal(np.asarray(actual.body_q), np.asarray(expected.body_q), tol=1.0e-6)
+        assert_np_equal(np.asarray(actual.shape_transform), np.asarray(expected.shape_transform), tol=1.0e-6)
+
+    def test_replicate_rejects_mismatched_explicit_world_transforms(self):
+        """Reject an explicit transform list that cannot cover every requested world."""
+        with self.assertRaisesRegex(ValueError, "xforms must contain 2 entries, got 1"):
+            ModelBuilder().replicate(ModelBuilder(), 2, xforms=[wp.transform_identity()])
 
 
 class TestModelValidation(unittest.TestCase):
