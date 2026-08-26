@@ -30,6 +30,64 @@ from ..core.types import Axis
 from .gl.gui import UI
 
 
+def _compute_visible_object_bounds(viewer, state) -> tuple[np.ndarray, np.ndarray] | None:
+    """Return bounds for visible layers of the active model in rendered coordinates."""
+    active_model = getattr(viewer, "model", None)
+    if active_model is None or state is None:
+        return None
+
+    body_q = getattr(state, "body_q", None)
+    particle_q = getattr(state, "particle_q", None)
+    body_positions = body_q.numpy()[:, :3] if body_q is not None else np.empty((0, 3), dtype=np.float32)
+    particle_positions = particle_q.numpy() if particle_q is not None else np.empty((0, 3), dtype=np.float32)
+
+    min_bounds = np.full(3, np.inf, dtype=np.float64)
+    max_bounds = np.full(3, -np.inf, dtype=np.float64)
+    found_objects = False
+    layers = getattr(viewer, "layers", {})
+    for layer in layers.values():
+        model = getattr(layer, "model", None)
+        if not layer.visible or model is not active_model:
+            continue
+
+        candidates = (
+            (body_positions, getattr(model, "body_world", None)),
+            (particle_positions, getattr(model, "particle_world", None)),
+        )
+        for positions, world_array in candidates:
+            if len(positions) == 0:
+                continue
+            world_ids = world_array.numpy() if world_array is not None else np.full(len(positions), -1, dtype=np.int32)
+            if len(world_ids) != len(positions):
+                continue
+            visible_worlds = getattr(layer, "_visible_worlds", None)
+            if visible_worlds is None:
+                keep = np.ones(len(positions), dtype=bool)
+            else:
+                keep = (world_ids == -1) | np.isin(world_ids, tuple(visible_worlds))
+            selected_positions = np.asarray(positions[keep], dtype=np.float64)
+            selected_worlds = world_ids[keep]
+            if len(selected_positions) == 0:
+                continue
+
+            world_offsets = getattr(layer, "world_offsets", None)
+            if world_offsets is not None:
+                offsets = world_offsets.numpy()
+                local = selected_worlds >= 0
+                selected_positions[local] += offsets[selected_worlds[local]]
+
+            layer_xform = getattr(layer, "xform", wp.transform_identity())
+            selected_positions = np.asarray(
+                [wp.transform_point(layer_xform, wp.vec3(*position)) for position in selected_positions],
+                dtype=np.float64,
+            )
+            min_bounds = np.minimum(min_bounds, selected_positions.min(axis=0))
+            max_bounds = np.maximum(max_bounds, selected_positions.max(axis=0))
+            found_objects = True
+
+    return (min_bounds, max_bounds) if found_objects else None
+
+
 class ViewerGui:
     """Shared ImGui rendering for concrete viewers (GL / RTX)."""
 
@@ -206,29 +264,13 @@ class ViewerGui:
         if camera is None:
             return
 
-        min_bounds = np.array([float("inf")] * 3)
-        max_bounds = np.array([float("-inf")] * 3)
-        found_objects = False
-
         state = getattr(viewer, "_last_state", None)
-        if state is not None:
-            if getattr(state, "body_q", None) is not None:
-                body_q = state.body_q.numpy()
-                if len(body_q) > 0:
-                    positions = body_q[:, :3]
-                    min_bounds = np.minimum(min_bounds, positions.min(axis=0))
-                    max_bounds = np.maximum(max_bounds, positions.max(axis=0))
-                    found_objects = True
-            if getattr(state, "particle_q", None) is not None:
-                pq = state.particle_q.numpy()
-                if len(pq) > 0:
-                    min_bounds = np.minimum(min_bounds, pq.min(axis=0))
-                    max_bounds = np.maximum(max_bounds, pq.max(axis=0))
-                    found_objects = True
-
-        if not found_objects:
+        bounds = _compute_visible_object_bounds(viewer, state)
+        if bounds is None:
             min_bounds = np.array([-5.0, -5.0, -5.0])
             max_bounds = np.array([5.0, 5.0, 5.0])
+        else:
+            min_bounds, max_bounds = bounds
 
         center = (min_bounds + max_bounds) * 0.5
         size = max_bounds - min_bounds

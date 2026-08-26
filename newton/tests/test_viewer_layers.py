@@ -9,8 +9,10 @@ import warp as wp
 
 import newton
 from newton._src.viewer.viewer import ViewerBase
+from newton._src.viewer.viewer_gui import _compute_visible_object_bounds
 from newton._src.viewer.viewer_rtx import ViewerRTX
 from newton._src.viewer.viewer_viser import ViewerViser
+from newton.tests.unittest_utils import assert_np_equal
 from newton.viewer import LayerRenderStyle, ViewerGL, ViewerNull
 
 
@@ -84,6 +86,38 @@ class _MinimalRTXViewer(ViewerRTX):
 
 
 class TestViewerLayers(unittest.TestCase):
+    def test_visible_object_bounds_respect_layers_worlds_and_transforms(self):
+        """Camera bounds exclude hidden worlds and include the visible layer transform."""
+        source = newton.ModelBuilder()
+        source.add_body(
+            xform=wp.transform(wp.vec3(0.0, 0.0, 1.0), wp.quat_identity()),
+            mass=1.0,
+            inertia=wp.mat33(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+        )
+        builder = newton.ModelBuilder()
+        builder.add_world(source, xform=wp.transform(wp.vec3(0.0, 0.0, 0.0), wp.quat_identity()))
+        builder.add_world(source, xform=wp.transform(wp.vec3(10.0, 0.0, 0.0), wp.quat_identity()))
+        model = builder.finalize()
+
+        viewer = _RecordingViewer()
+        viewer.set_layer_visible(viewer.layer.layer_id, False)
+        viewer.activate("environment_0")
+        viewer.set_model(model)
+        viewer.set_visible_worlds([0])
+        viewer.set_world_offsets((0.0, 0.0, 0.0))
+        viewer.set_layer_transform("environment_0", (2.0, 3.0, 4.0))
+        viewer.activate("environment_1")
+        viewer.set_model(model)
+        viewer.set_visible_worlds([1])
+        viewer.set_world_offsets((0.0, 0.0, 0.0))
+        viewer.set_layer_visible("environment_1", False)
+
+        bounds = _compute_visible_object_bounds(viewer, model.state())
+
+        self.assertIsNotNone(bounds)
+        assert_np_equal(bounds[0], np.array([2.0, 3.0, 5.0]), tol=1.0e-6)
+        assert_np_equal(bounds[1], np.array([2.0, 3.0, 5.0]), tol=1.0e-6)
+
     def test_default_layer_uses_unprefixed_names(self):
         """Without activate(), object names remain unprefixed (legacy behavior)."""
         viewer = _RecordingViewer()
