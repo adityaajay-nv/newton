@@ -2002,7 +2002,13 @@ def resolve_material_properties_for_prim(prim: Usd.Prim) -> dict[str, Any]:
             if fallback_props is not None:
                 return fallback_props
 
-    return _empty_material_properties()
+    properties = _empty_material_properties()
+    display_color = UsdGeom.PrimvarsAPI(prim).GetPrimvar("displayColor") if UsdGeom is not None else None
+    if display_color:
+        color = _coerce_color(display_color.Get())
+        if color is not None:
+            properties["color"] = _color_to_display_space(color, display_color.GetAttr())
+    return properties
 
 
 def get_gaussian(prim: Usd.Prim, min_response: float = 0.1) -> Gaussian:
